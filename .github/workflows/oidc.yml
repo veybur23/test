@@ -1,0 +1,30 @@
+name: mergify-oidc-probe
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exchange with various aud values
+        run: |
+          get_tok () {
+            curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])'
+          }
+          decode () { echo "$1" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null; echo; }
+
+          echo "===== AUD = mergify (expected) ====="
+          T=$(get_tok "mergify")
+          echo "claims:"; decode "$T" | python3 -c 'import sys,json;d=json.load(sys.stdin);print({k:d.get(k) for k in ("iss","aud","sub","repository","repository_owner","ref")})'
+          echo "exchange ->"
+          curl -sS -o - -w "\nHTTP %{http_code}\n" -X POST https://api.mergify.com/v1/ci/oidc/exchange \
+            -H "Content-Type: application/json" --data "{\"id_token\":\"$T\"}"
+
+          echo; echo "===== AUD = https://evil.attacker.example (pinliyse 403 olmali) ====="
+          T2=$(get_tok "https://evil.attacker.example")
+          echo "claims aud:"; decode "$T2" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("aud"))'
+          echo "exchange ->"
+          curl -sS -o - -w "\nHTTP %{http_code}\n" -X POST https://api.mergify.com/v1/ci/oidc/exchange \
+            -H "Content-Type: application/json" --data "{\"id_token\":\"$T2\"}"
